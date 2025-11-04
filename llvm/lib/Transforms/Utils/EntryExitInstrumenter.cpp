@@ -19,6 +19,8 @@
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/Pass.h"
 #include "llvm/Transforms/Utils.h"
+#include "llvm/Transforms/Utils/EscapeEnumerator.h"
+#include "llvm/Transforms/Utils/Instrumentation.h"
 
 using namespace llvm;
 
@@ -140,22 +142,10 @@ static bool runOnFunction(Function &F, bool PostInlining) {
   }
 
   if (!ExitFunc.empty()) {
-    for (BasicBlock &BB : F) {
-      Instruction *T = BB.getTerminator();
-      if (!isa<ReturnInst>(T))
-        continue;
-
-      // If T is preceded by a musttail call, that's the real terminator.
-      if (CallInst *CI = BB.getTerminatingMustTailCall())
-        T = CI;
-
-      DebugLoc DL;
-      if (DebugLoc TerminatorDL = T->getDebugLoc())
-        DL = TerminatorDL;
-      else if (auto SP = F.getSubprogram())
-        DL = DILocation::get(SP->getContext(), 0, 0, SP);
-
-      insertCall(F, ExitFunc, T->getIterator(), DL);
+    EscapeEnumerator EE(F, "util_entry_exit_exit", false);
+    while (IRBuilder<> *AtExit = EE.Next()) {
+      InstrumentationIRBuilder::ensureDebugInfo(*AtExit, F);
+      insertCall(F, ExitFunc, AtExit->GetInsertPoint(), AtExit->getCurrentDebugLocation());
       Changed = true;
     }
     F.removeFnAttr(ExitAttr);
